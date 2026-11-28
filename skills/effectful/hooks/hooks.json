@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/effectful-activate.mjs\"",
+            "timeout": 10,
+            "statusMessage": "Loading effectful..."
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/effectful-activate.mjs\" --subagent",
+            "timeout": 10,
+            "statusMessage": "Loading effectful for subagent..."
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/effectful-activate.mjs\" --prompt",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,28 +1,28 @@
-# Notification preferences
+# Book holds
 
 ## Context
 
-Members need to choose which emails they receive (billing, invitations, product updates) per organization.
+Library patrons want to place a hold on a book that is checked out, and see when it is ready to pick up.
 
-## Tables (packages/db)
+## Tables (packages/catalog-db)
 
-- `notification_preferences`: `user_id`, `organization_id`, `channel` (`email`), `topic` (`billing` | `invitations` | `product_updates`), `enabled` boolean, `updated_at`. Unique on (user, org, channel, topic).
+- `book_holds`: `hold_id`, `patron_id`, `book_id`, `status` (`waiting` | `ready` | `collected` | `cancelled`), `placed_at`, `ready_at`. A patron has at most one waiting or ready hold per book.
 
-## Service (packages/notifications)
+## Service (packages/holds)
 
-- `NotificationPreferences` service: `forMember(user, org)`, `set(user, org, topic, enabled)`; a database-backed implementation and an in-memory implementation for tests.
-- Default: every topic enabled when no row exists.
+- `HoldQueue` service: `place(patron, book)`, `cancel(patron, hold)`, `forPatron(patron)`; a database-backed implementation and an in-memory implementation for tests.
+- Holds on the same book are served first come, first served.
 
-## API (packages/api)
+## API (packages/holds-api)
 
-- `GET /v1/me/notification-preferences`, `PUT /v1/me/notification-preferences/:topic`.
-- Only the member themself may read or change their preferences.
+- `GET /patrons/me/holds`, `POST /books/:bookId/holds`, `DELETE /patrons/me/holds/:holdId`.
+- A patron may only see and cancel their own holds.
 
 ## Client + app
 
-- `packages/web-client/src/notifications/`: typed calls and the response DTO.
-- `apps/web` settings page section with one toggle per topic, with its loading, saving and failure states modelled explicitly.
+- `packages/shelf-client/src/holds/`: typed calls and the response DTO.
+- `apps/shelf-web` "My holds" page listing each hold with its status and a cancel button, with its loading, saving and failure states modelled explicitly.
 
 ## Verification
 
-- Service tests on both implementations, API tests (own vs other member), client DTO test, settings section test.
+- Service tests on both implementations, API tests (own vs another patron's hold), client DTO test, page test.

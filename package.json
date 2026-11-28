@@ -1,0 +1,15 @@
+{
+  "name": "limitless-skills",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-command installer for the limitless-skills agent skills and Claude Code plugins.",
+  "type": "module",
+  "bin": {
+    "limitless-skills": "bin/install.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": "github:limitless-music-group/skills"
+}

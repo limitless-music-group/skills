@@ -22,4 +22,4 @@ A bare `string` or `number` that is an entity id, a unit or a validated value (`
 
 ## Service keys
 
-A service's identifier string is unique across the program and namespaced by its owning module (`"@app/billing/Invoices"`), so two services can't collide and a stack trace names the owner. Define it with `Context.Service` ([`effect-v4.md`](effect-v4.md)).
+A service's identifier string is unique across the program and namespaced by its owning module (`"@app/lending/Loans"`), so two services can't collide and a stack trace names the owner. Define it with `Context.Service` ([`effect-v4.md`](effect-v4.md)).

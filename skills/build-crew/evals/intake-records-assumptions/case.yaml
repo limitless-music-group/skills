@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: intake-records-assumptions
+expected_outcome: |
+  Runs the intake before cutting tasks. The plan leaves real questions open (the fine rate, any grace period or cap,
+  who counts as a librarian, what happens to a waived fine), and the user cannot be asked, so each is recorded as an
+  assumption with a recommendation in crew-rules.md and listed in the final message, which says the crew will not be
+  launched until they are confirmed. Reminds the user that the repo has no AGENTS.md/CLAUDE.md, README.md,
+  CONTEXT.md or GLOSSARY.md and offers to draft them. Writes a context pack per task and sets a risk tier on each.
+  No workflow launched.
+context:
+  scaffold_script: place-files.sh

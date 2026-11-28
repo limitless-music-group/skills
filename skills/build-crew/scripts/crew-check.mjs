@@ -247,6 +247,20 @@ function scan(parseSync, path, source, isTest, config) {
   return { hits, parseErrors: (result.errors ?? []).map((e) => e.message ?? String(e)) };
 }
 
+/**
+ * Every path whose hash differs from the snapshot, with the current hashes.
+ * @param {string} repo
+ * @param {string} snap the snapshot directory
+ */
+async function changedSince(repo, snap) {
+  const recordText = await textOf(join(snap, "hashes.json"));
+  if (recordText === null) fail(`no snapshot at ${snap}`);
+  const before = new Map(Object.entries(JSON.parse(recordText)));
+  const candidates = [...new Set([...repoPaths(repo), ...before.keys()])];
+  const now = await hashesOf(repo, candidates);
+  return { now, changed: candidates.filter((p) => (before.get(p) ?? "absent") !== now.get(p)) };
+}
+
 /** Runs a configured command with files appended; returns its output when it fails. */
 function tool(repo, command, files) {
   if (command === null || files.length === 0) return null;
@@ -276,12 +290,7 @@ async function check(flags) {
     return fail(`--config: ${error instanceof Error ? error.message : error}`);
   }
   const isTest = matcher(config.tests);
-  const recordText = await textOf(join(snap, "hashes.json"));
-  if (recordText === null) fail(`no snapshot at ${snap}`);
-  const before = new Map(Object.entries(JSON.parse(recordText)));
-  const candidates = [...new Set([...repoPaths(repo), ...before.keys()])];
-  const now = await hashesOf(repo, candidates);
-  const changed = candidates.filter((p) => (before.get(p) ?? "absent") !== now.get(p));
+  const { now, changed } = await changedSince(repo, snap);
 
   const outside = changed.filter((p) => !owns(p) && !ignored(p));
   const ownedChanged = changed.filter(owns);
@@ -341,11 +350,41 @@ async function check(flags) {
   process.exit(report.pass ? 0 : 1);
 }
 
+/**
+ * `diff`: a unified diff of every owned file changed since the snapshot, so a
+ * bounced worker resumes from its own work instead of re-exploring. Plain text.
+ */
+async function diff(flags) {
+  const repo = required(flags, "repo");
+  const snap = required(flags, "snapshot");
+  const owns = matcher(parseGlobs(required(flags, "own"), "--own"));
+  const { now, changed: all } = await changedSince(repo, snap);
+  const changed = all.filter(owns);
+  if (!changed.length) {
+    console.log("no owned file has changed since the snapshot");
+    return;
+  }
+  for (const path of changed) {
+    const old = join(snap, "files", path);
+    const left = existsSync(old) ? old : "/dev/null";
+    const right = now.get(path) === "absent" ? "/dev/null" : join(repo, path);
+    const run = spawnSync("git", ["diff", "--no-index", "--no-color", "--", left, right], { maxBuffer: 1 << 26 });
+    // Name both sides by the repo path, not the snapshot's location.
+    // git prints an absolute path as `a/abs/path`: swap each side for the repo path.
+    let text = run.stdout.toString();
+    for (const [side, file] of [["a", left], ["b", left], ["a", right], ["b", right]]) {
+      if (file !== "/dev/null") text = text.split(`${side}${file}`).join(`${side}/${path}`);
+    }
+    console.log(text.trimEnd());
+  }
+}
+
 const [command, ...rest] = process.argv.slice(2);
 try {
   if (command === "snapshot") await snapshot(parseFlags(rest, ["repo", "own", "out"]));
   else if (command === "check") await check(parseFlags(rest, ["repo", "own", "snapshot", "ignore", "config"]));
-  else fail("usage: crew-check.mjs <snapshot|check> --repo <root> --own '<json>' ...");
+  else if (command === "diff") await diff(parseFlags(rest, ["repo", "own", "snapshot"]));
+  else fail("usage: crew-check.mjs <snapshot|check|diff> --repo <root> --own '<json>' ...");
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }

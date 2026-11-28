@@ -1,1 +1,0 @@
-{ "name": "@fixture/storage", "private": true, "dependencies": { "effect": "^4.0.0" } }

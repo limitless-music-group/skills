@@ -9,7 +9,7 @@
     "worker": "sonnet",
     "supervisor": "opus",
     "manager": "fable",
-    "checker": "sonnet"
+    "checker": "haiku"
   },
   "limits": {
     "planAttempts": 2,
@@ -41,7 +41,18 @@
   "qualityDecisions": [],
   "accepted": [],
   "shared": [],
-  "waves": [["A"], ["B", "C"], ["D"]],
+  "waves": [
+    [
+      "A"
+    ],
+    [
+      "B",
+      "C"
+    ],
+    [
+      "D"
+    ]
+  ],
   "streams": [
     {
       "key": "A",
@@ -50,26 +61,39 @@
       "decisions": [],
       "tasks": [
         {
-          "id": "A1-preferences-table",
+          "id": "A1-holds-table",
+          "risk": "high",
+          "context": "/absolute/path/to/scratchpad/context/A1-holds-table.md",
           "plan": "Tables",
-          "own": ["packages/db/src/schema/notification-preferences.ts", "packages/db/migrations/**", "packages/db/test/notification-preferences.test.ts"],
-          "brief": "Add the notification_preferences table exactly as the plan's Tables section lists it, and generate the migration with the repo's tooling. Never apply it. Copy the shape of packages/db/src/schema/memberships.ts.",
+          "own": [
+            "packages/catalog-db/src/schema/book-holds.ts",
+            "packages/catalog-db/migrations/**",
+            "packages/catalog-db/test/book-holds.test.ts"
+          ],
+          "brief": "Add the book_holds table exactly as the plan's Tables section lists it, and generate the migration with the repo's tooling. Never apply it. Copy the shape of packages/catalog-db/src/schema/loans.ts.",
           "ac": [
-            "The table has user_id, organization_id, channel, topic, enabled and updated_at, with the column types the plan names",
-            "A unique constraint on (user_id, organization_id, channel, topic) exists in the schema and in the generated migration",
-            "A test inserting a duplicate (user, org, channel, topic) fails"
+            "The table has hold_id, patron_id, book_id, status, placed_at and ready_at, with the column types the plan names",
+            "A constraint allows at most one waiting or ready hold per patron and book, in the schema and in the generated migration",
+            "A test inserting a second waiting hold for the same patron and book fails"
           ],
           "decisions": []
         },
         {
-          "id": "A2-preferences-contract",
+          "id": "A2-hold-queue-contract",
+          "risk": "high",
+          "context": "/absolute/path/to/scratchpad/context/A2-hold-queue-contract.md",
           "plan": "Service",
-          "own": ["packages/notifications/src/preferences/contract.ts", "packages/notifications/test/preferences/contract.test.ts", "packages/notifications/package.json", "package-lock.json"],
-          "brief": "Define the NotificationPreferences contract (forMember, set) and the closed Topic set. The live and in-memory implementations belong to B1.",
+          "own": [
+            "packages/holds/src/contract.ts",
+            "packages/holds/test/contract.test.ts",
+            "packages/holds/package.json",
+            "package-lock.json"
+          ],
+          "brief": "Define the HoldQueue contract (place, cancel, forPatron) and the closed HoldStatus set. The live and in-memory implementations belong to B1.",
           "ac": [
-            "Topic is a closed set of billing, invitations and product_updates, defined once and exported",
-            "forMember and set have the signatures the plan names",
-            "A test proves a topic outside the set does not compile"
+            "HoldStatus is a closed set of waiting, ready, collected and cancelled, defined once and exported",
+            "place, cancel and forPatron have the signatures the plan names",
+            "A test proves a status outside the set does not compile"
           ]
         }
       ]
@@ -80,13 +104,19 @@
       "name": "supervisor-service",
       "tasks": [
         {
-          "id": "B1-preferences-service",
+          "id": "B1-hold-queue",
+          "risk": "normal",
+          "context": "/absolute/path/to/scratchpad/context/B1-hold-queue.md",
           "plan": "Service",
-          "own": ["packages/notifications/src/preferences/{live,memory}.ts", "packages/notifications/test/preferences/{live,memory}.test.ts", "packages/notifications/CHANGELOG.md"],
+          "own": [
+            "packages/holds/src/{live,memory}.ts",
+            "packages/holds/test/{live,memory}.test.ts",
+            "packages/holds/CHANGELOG.md"
+          ],
           "brief": "Implement the A2 contract twice: a database-backed live implementation and an in-memory one for tests. Read A2's contract.ts first; do not change it.",
           "ac": [
-            "forMember returns every topic enabled when the member has no rows, proven by a test on each implementation",
-            "set then forMember round-trips a disabled topic on each implementation",
+            "Holds on the same book are served first come, first served, proven by a test on each implementation",
+            "Placing a second hold on a book the patron already waits for fails with the contract's error, proven by a test on each implementation",
             "The same test suite runs against both implementations"
           ]
         }
@@ -98,13 +128,18 @@
       "name": "supervisor-client",
       "tasks": [
         {
-          "id": "C1-preferences-client",
+          "id": "C1-holds-client",
+          "risk": "normal",
+          "context": "/absolute/path/to/scratchpad/context/C1-holds-client.md",
           "plan": "Client + app",
-          "own": ["packages/web-client/src/notifications/**", "packages/web-client/test/notifications/**"],
-          "brief": "Typed client calls and the response DTO for the two endpoints in the plan's API section. The endpoints themselves belong to D1; build against the contract only.",
+          "own": [
+            "packages/shelf-client/src/holds/**",
+            "packages/shelf-client/test/holds/**"
+          ],
+          "brief": "Typed client calls and the response DTO for the three endpoints in the plan's API section. The endpoints themselves belong to D1; build against the contract only.",
           "ac": [
-            "getPreferences and setPreference call the paths the plan names",
-            "The DTO decodes a valid response and rejects an unknown topic, with a test each"
+            "listHolds, placeHold and cancelHold call the paths the plan names",
+            "The DTO decodes a valid response and rejects an unknown status, with a test each"
           ]
         }
       ]
@@ -115,24 +150,34 @@
       "name": "supervisor-integration",
       "tasks": [
         {
-          "id": "D1-preferences-api",
+          "id": "D1-holds-api",
+          "risk": "high",
+          "context": "/absolute/path/to/scratchpad/context/D1-holds-api.md",
           "plan": "API",
-          "own": ["packages/api/src/routes/notification-preferences.ts", "packages/api/src/routes/index.ts", "packages/api/test/notification-preferences.test.ts"],
-          "brief": "Add GET /v1/me/notification-preferences and PUT /v1/me/notification-preferences/:topic, wired to B1's service, and register them in routes/index.ts.",
+          "own": [
+            "packages/holds-api/src/routes/holds.ts",
+            "packages/holds-api/src/routes/index.ts",
+            "packages/holds-api/test/holds.test.ts"
+          ],
+          "brief": "Add the three routes from the plan's API section, wired to B1's service, and register them in routes/index.ts.",
           "ac": [
-            "A member can read and change their own preferences, proven by a test",
-            "A request for another member's preferences is rejected, proven by a test",
-            "An unknown topic in the path returns the repo's validation error, proven by a test"
+            "A patron can list, place and cancel their own holds, proven by a test",
+            "A request to cancel another patron's hold is rejected, proven by a test",
+            "An unknown book id returns the repo's not-found error, proven by a test"
           ]
         },
         {
-          "id": "D2-settings-section",
+          "id": "D2-my-holds-page",
+          "risk": "normal",
+          "context": "/absolute/path/to/scratchpad/context/D2-my-holds-page.md",
           "plan": "Client + app",
-          "own": ["apps/web/src/settings/notifications/**"],
-          "brief": "A settings section with one toggle per topic, using C1's client. Copy apps/web/src/settings/profile/ for layout and state handling.",
+          "own": [
+            "apps/shelf-web/src/holds/**"
+          ],
+          "brief": "The My holds page, using C1's client. Copy apps/shelf-web/src/loans/ for layout and state handling.",
           "ac": [
-            "The section renders one toggle per topic in the closed set",
-            "Toggling calls setPreference and shows the failure state when it rejects, proven by a test"
+            "The page lists each hold with its status and a cancel button",
+            "Cancelling calls cancelHold and shows the failure state when it rejects, proven by a test"
           ]
         }
       ]

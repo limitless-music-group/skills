@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/limitless-music-group/skills/security/advisories/new
+    about: Report security problems privately, never in a public issue.
+  - name: Contributing guide
+    url: https://github.com/limitless-music-group/skills/blob/main/CONTRIBUTING.md
+    about: The ground rules, the skill format and how to run evals.

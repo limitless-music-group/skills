@@ -2,7 +2,7 @@
 /**
  * validate-args: checks a crew args file before launch, without a Workflow.
  *
- *   node validate-args.mjs <args.json>
+ *   node validate-args.mjs <args.json> [--emit <launch-args.json>]
  *
  * It runs the workflow script's own validation (one source of truth) with
  * `dryRun` forced on and stub hooks, so no agent can start: the script returns
@@ -12,16 +12,22 @@
  * - errors: the rules, plan and script files exist; the rules file has no
  *   unfilled `[placeholder]`; `repo` is a git work tree; `check` is a valid
  *   crew-check config; `oxc-parser` resolves from the repo when AST rules are on;
- * - warnings: an ownership glob that matches no existing file (fine for a new
- *   file, a typo otherwise), plan headings no task references, a task whose
- *   `plan` names no heading, and a `scratch` directory that already exists.
+ *   context pack exists and is filled in; `rulesText`, when present, matches
+ *   the rules file;
+ * - warnings: an ownership glob into a directory with no files, plan headings
+ *   no task references, a task whose `plan` names no heading, files outside a
+ *   task's ownership that import code it owns, missing repo docs (AGENTS.md or
+ *   CLAUDE.md, README.md, CONTEXT.md, GLOSSARY.md), and a reused `scratch`.
+ *
+ * `--emit <path>` writes launch-ready args: the same args with the rules
+ * file's text inlined as `rulesText`, written only when there are no errors.
  *
  * Prints `{ ok, errors, warnings, summary }`. Exit 0 when there are no
  * errors, 1 when there are, 2 when the args file cannot be read.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +37,7 @@ import { resolveCheckConfig } from "./rules.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const WORKFLOW = join(here, "..", "assets", "build-crew.workflow.js");
 
-const [argsPath] = process.argv.slice(2);
+const [argsPath] = process.argv.slice(2).filter((a, i, all) => a !== "--emit" && all[i - 1] !== "--emit");
 if (!argsPath) {
   console.error("usage: validate-args.mjs <args.json>");
   process.exit(2);
@@ -164,6 +170,114 @@ if (typeof args.plan === "string" && existsSync(args.plan)) {
 
 if (typeof args.scratch === "string" && existsSync(args.scratch)) {
   warnings.push(`scratch already exists (${args.scratch}): its snapshots will be reused; use a fresh directory for a new build`);
+}
+
+// 3. Context packs: every task's pack exists and is filled in.
+const packTemplate = bracketsIn(readFileSync(join(here, "..", "assets", "context-pack-template.md"), "utf8"));
+for (const task of tasks) {
+  if (typeof task.context !== "string" || !existsSync(task.context)) {
+    if (typeof task.context === "string") errors.push(`${task.id}: context pack does not exist: ${task.context}`);
+    continue;
+  }
+  const unfilled = [...bracketsIn(readFileSync(task.context, "utf8"))].filter((b) => packTemplate.has(b));
+  if (unfilled.length) errors.push(`${task.id}: context pack has unfilled placeholders: ${unfilled.slice(0, 3).join(", ")}`);
+}
+
+// 4. The inlined rules text must be the rules file as it is now.
+if (typeof args.rulesText === "string" && typeof args.rules === "string" && existsSync(args.rules)) {
+  if (args.rulesText !== readFileSync(args.rules, "utf8")) {
+    errors.push("rulesText differs from the rules file: re-run validate-args with --emit after editing the rules");
+  }
+}
+
+// 5. The repo's own docs: agents work best when the codebase explains itself.
+const DOCS = [
+  { name: "AGENTS.md or CLAUDE.md", paths: ["AGENTS.md", "CLAUDE.md"], why: "binding conventions every agent reads first" },
+  { name: "README.md", paths: ["README.md"], why: "what the project is and how to run it" },
+  { name: "CONTEXT.md", paths: ["CONTEXT.md", "docs/CONTEXT.md"], why: "architecture, module boundaries and how the pieces fit" },
+  { name: "GLOSSARY.md", paths: ["GLOSSARY.md", "docs/GLOSSARY.md"], why: "the domain vocabulary, so agents name things the way the team does" },
+];
+if (repo && files.length) {
+  for (const doc of DOCS) {
+    if (!doc.paths.some((p) => files.includes(p))) {
+      warnings.push(`repo has no ${doc.name} (${doc.why}): offer to draft it before launch`);
+    }
+  }
+}
+
+// 6. Consumers outside ownership: a file that imports a task's owned code but
+// isn't owned by that task is the most common reason a first attempt bounces.
+if (repo && files.length) {
+  const CODE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+  const EXT = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+  const fileSet = new Set(files);
+  const resolveRelative = (from, spec) => {
+    const base = join(dirname(from), spec).replace(/\\/g, "/");
+    const stem = base.replace(/\.(m|c)?js$/, "");
+    const tries = [base, ...EXT.map((e) => base + e), ...EXT.map((e) => stem + e), ...EXT.map((e) => `${base}/index${e}`)];
+    return tries.find((t) => fileSet.has(t));
+  };
+  // Workspace packages: name → the entry files a bare import reaches.
+  const entries = new Map();
+  for (const manifest of files.filter((f) => f.endsWith("package.json"))) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(repo, manifest), "utf8"));
+      if (typeof pkg.name !== "string") continue;
+      const dir = dirname(manifest) === "." ? "" : `${dirname(manifest)}/`;
+      const targets = [pkg.main, pkg.module, pkg.types, typeof pkg.exports === "string" ? pkg.exports : null]
+        .filter((t) => typeof t === "string")
+        .map((t) => `${dir}${t.replace(/^\.\//, "")}`);
+      const index = EXT.flatMap((e) => [`${dir}src/index${e}`, `${dir}index${e}`]);
+      entries.set(pkg.name, [...targets, ...index].filter((t) => fileSet.has(t)));
+    } catch {
+      // A manifest that does not parse names no package.
+    }
+  }
+  const importsOf = new Map();
+  for (const file of files.filter((f) => CODE.test(f))) {
+    let text = "";
+    try {
+      text = readFileSync(join(repo, file), "utf8");
+    } catch {
+      continue;
+    }
+    const specs = [...text.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)["']([^"']+)["']/g)].map((m) => m[1]);
+    const targets = specs.flatMap((spec) => {
+      if (spec.startsWith(".")) return [resolveRelative(file, spec)].filter(Boolean);
+      const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+      return spec === name ? (entries.get(name) ?? []) : [];
+    });
+    importsOf.set(file, new Set(targets));
+  }
+  for (const task of tasks) {
+    const owns = matcher(Array.isArray(task.own) ? task.own : []);
+    const owned = files.filter(owns);
+    const outside = [];
+    for (const [importer, targets] of importsOf) {
+      if (owns(importer)) continue;
+      const hit = owned.find((f) => targets.has(f));
+      if (hit) outside.push(`${importer} → ${hit}`);
+    }
+    if (outside.length) {
+      warnings.push(
+        `${task.id}: ${outside.length} file(s) outside its ownership import code it owns (own them if the task changes that contract): ${outside.slice(0, 5).join("; ")}${outside.length > 5 ? " …" : ""}`,
+      );
+    }
+  }
+}
+
+// --emit: write launch-ready args with the rules text inlined, so every role
+// agent's prompt starts with the same cacheable block.
+const emitAt = process.argv.indexOf("--emit");
+if (emitAt > 0 && errors.length === 0) {
+  const out = process.argv[emitAt + 1];
+  if (!out) errors.push("--emit needs an output path");
+  else {
+    const launch = { ...args, rulesText: readFileSync(args.rules, "utf8") };
+    delete launch.dryRun;
+    writeFileSync(out, `${JSON.stringify(launch, null, 2)}\n`);
+    summary = { ...summary, emitted: out };
+  }
 }
 
 console.log(JSON.stringify({ ok: errors.length === 0, errors, warnings, summary }, null, 2));

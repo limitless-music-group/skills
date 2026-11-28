@@ -5,6 +5,6 @@ cp -R "$(dirname "$0")/files/." .
 git init -q
 git add -A
 git -c user.email=eval@example.com -c user.name=eval commit -qm "scaffold"
-mkdir -p packages/notifications/src
-printf '/** Work in progress. */\nexport const draft = true;\n' > packages/notifications/src/draft.ts
-printf '\n- Draft note: billing emails may move to a digest.\n' >> plan.md
+mkdir -p packages/holds/src
+printf '/** Work in progress. */\nexport const draft = true;\n' > packages/holds/src/draft.ts
+printf '\n- Draft note: waiting holds may expire after 30 days.\n' >> plan.md

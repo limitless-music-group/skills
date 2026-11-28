@@ -1,0 +1,1 @@
+{ "name": "@fixture/reminders", "private": true, "dependencies": { "effect": "^4.0.0" } }

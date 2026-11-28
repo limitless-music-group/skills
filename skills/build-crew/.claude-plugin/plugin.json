@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "build-crew",
+  "version": "1.0.0",
+  "description": "Run an approved plan as a supervised multi-agent build: intake first, a context pack per task, then workers, supervisors and a manager with deterministic checks between waves.",
+  "author": {
+    "name": "Limitless Music Group",
+    "url": "https://github.com/limitless-music-group"
+  },
+  "homepage": "https://github.com/limitless-music-group/skills/tree/main/skills/build-crew",
+  "repository": "https://github.com/limitless-music-group/skills",
+  "license": "MIT",
+  "keywords": ["multi-agent", "workflow", "orchestration", "code-review"],
+  "skills": ["./"]
+}

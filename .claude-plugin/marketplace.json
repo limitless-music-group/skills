@@ -1,0 +1,23 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "limitless-skills",
+  "description": "Agent skills for holding a codebase to a high standard: Effect v4 strict unions, and supervised multi-agent builds.",
+  "owner": {
+    "name": "Limitless Music Group",
+    "url": "https://github.com/limitless-music-group"
+  },
+  "plugins": [
+    {
+      "name": "effectful",
+      "description": "Always-on Effect v4 and strict-union rules in every Effect v4 project, plus the full effectful skill.",
+      "source": "./skills/effectful",
+      "category": "development"
+    },
+    {
+      "name": "build-crew",
+      "description": "Supervised multi-agent builds that get an approved plan right on the first pass.",
+      "source": "./skills/build-crew",
+      "category": "development"
+    }
+  ]
+}

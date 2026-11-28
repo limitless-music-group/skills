@@ -4,7 +4,7 @@ The Workflow launch result prints a **transcript dir** (`.../subagents/workflows
 
 ## Status
 
-`journal.jsonl` records each agent start and result in order. The step, task, attempt and round are in each label: `snapshot:`, `plan:`, `<supervisor>:plan:`, `worker:B2-session-store r1a2`, `check:`, `<supervisor>:`, `manager:`, `quality:`.
+`journal.jsonl` records each agent start and result in order. The step, task, attempt and round are in each label: `plan:` (which also takes the task's snapshot), `<supervisor>:plan:`, `worker:B2-session-store r1a2`, `check:`, `<supervisor>:`, `manager:` (high-risk tasks and stream audits), `snapshot:wave-…`, `gate:` (the checker running the gate), `manager:gate-…` (only when the gate has new failures), `quality:`.
 
 ```bash
 cd <transcript dir>
@@ -55,7 +55,7 @@ The result has `stop_reasons`, `needs_decision` and `outside_ownership` at the t
 | Status                                           | Meaning                                                          | What you do                                                           |
 | ------------------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `passed`                                         | Supervisor and manager both passed it                            | Relay its nits, deviations and handoffs                               |
-| `needs-decision`                                 | Someone stopped to ask                                           | Ask the user, add the answer to that task's `decisions`, then resume  |
+| `needs-decision`                                 | Someone stopped to ask: intake missed a question                 | Ask the user, add the answer to that task's `decisions` and context pack, then resume |
 | `failed-plan`                                    | The last plan had no step for a criterion, so no reviewer saw it | Fix the brief, the ACs or the ownership, then relaunch                |
 | `failed-supervisor`, `failed-manager`            | Blockers survived every allowed attempt                          | Read `unresolved`, then triage as below                               |
 | `check-error`                                    | `crew-check` could not run                                       | Run its command yourself: exit 2 prints the cause (path, `oxc-parser`, `check` config) |
@@ -69,6 +69,7 @@ The result has `stop_reasons`, `needs_decision` and `outside_ownership` at the t
   - Theirs: add the exact paths to `args.accepted` and resume. This re-runs no agent.
   - A worker's: the user decides whether to keep them. If kept, give the path an owner.
 - **Failed on detail** (stale comments, formatting): fix it inline yourself, then resume. The next task's worker verifies disk state.
+- **To see exactly what a task changed:** run the `crew-check diff` command for that task (its snapshot is `<scratch>/crew-check/<task id>`). A bounced worker gets the same diff in its prompt.
 - **Failed on substance:** the brief was likely wrong or under-specified. Fix the brief, not the worker. Check the blockers against the plan, because a reviewer can also be wrong. Then relaunch.
 - **A question or failure in a `quality<N>-…` task:** the answer goes in `args.qualityDecisions`, then resume. When the answer is to silence a finding, the user's config edit comes first, so the next scan no longer reports it. Add the decision too: a cached scan replays until `qualityDecisions` changes.
 - **`quality check …` in `stop_reasons`:** the scan did not complete. Run `quality-check.mjs` yourself with the same `--scanners`: exit 2 prints the cause, such as a tool that crashed, printed no report or reported fewer findings than its summary counts.

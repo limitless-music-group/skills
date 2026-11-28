@@ -62,6 +62,17 @@ for (const [i, scanner] of SCANNERS.entries()) {
 }
 const QUALITY_ON = SCANNERS.length > 0;
 
+// The rules file's text, inlined by `validate-args.mjs --emit`. Every role
+// agent's prompt starts with the same block, so later agents reuse the prompt
+// cache instead of each re-reading the file cold.
+const RULES_TEXT = args.rulesText;
+if (RULES_TEXT !== undefined && (typeof RULES_TEXT !== "string" || !RULES_TEXT.trim()))
+  throw invalid("args.rulesText must be the rules file's text (validate-args.mjs --emit writes it)");
+const RULES_REF = RULES_TEXT ? "the CREW RULES at the top of this prompt" : RULES;
+const PREFIX = RULES_TEXT
+  ? `CREW RULES (binding for every agent in this crew; identical in every prompt):\n\n${RULES_TEXT}\n\n=== END OF CREW RULES ===\n\n`
+  : "";
+
 const paths = {
   rules: RULES,
   plan: PLAN,
@@ -112,6 +123,10 @@ for (const stream of STREAM_LIST) {
       throw invalid(`${where}: ac must be a non-empty array of acceptance criteria`);
     if (task.decisions !== undefined && !strings(task.decisions))
       throw invalid(`${where}: decisions must be an array of strings`);
+    if (!["high", "normal"].includes(task.risk))
+      throw invalid(`${where}: risk must be "high" or "normal" (set during intake)`);
+    if (typeof task.context !== "string" || !task.context.startsWith("/"))
+      throw invalid(`${where}: context must be the absolute path of the task's context pack`);
   }
   STREAMS.set(key, stream);
 }
@@ -191,7 +206,7 @@ const models = args.models ?? {};
 const WORKER_MODEL = models.worker ?? "sonnet";
 const SUPERVISOR_MODEL = models.supervisor ?? "opus";
 const MANAGER_MODEL = models.manager ?? "fable";
-const CHECKER_MODEL = models.checker ?? "sonnet";
+const CHECKER_MODEL = models.checker ?? "haiku";
 
 const limit = (key, fallback) => {
   const value = (args.limits ?? {})[key] ?? fallback;
@@ -233,6 +248,7 @@ const ISSUES = listOf({
 });
 
 const PLAN_SCHEMA = object({
+  snapshot: object({ exit_code: { type: "integer" }, output: STRING }),
   files: LIST,
   steps: listOf({ step: STRING, covers: LIST }),
   tests: LIST,
@@ -277,6 +293,7 @@ const QUALITY_SCHEMA = object({
   total: { type: "integer" },
   findings: listOf({ scanner: STRING, files: LIST, workspace: STRING, problem: STRING }),
 });
+const GATE_RUN_SCHEMA = object({ failures: LIST, tasks_ran: STRING });
 const GATE_SCHEMA = object({
   pass: BOOLEAN,
   new_failures: LIST,
@@ -350,6 +367,7 @@ function checkerFor(id, own, ignore) {
   return {
     id,
     snapshot: `${base} snapshot ${target} --out ${dir}`,
+    diff: `${base} diff ${target} --snapshot ${dir}`,
     check: `${base} check ${target} --snapshot ${dir}${skip}${CONFIG_FLAG}`,
   };
 }
@@ -453,6 +471,7 @@ function qualityStream(findings, round) {
     return {
       id: `quality${round}-${i + 1}-${workspace === "." ? "root" : workspace.replace(/[^\w-]+/g, "-")}`,
       plan: "Not a plan section: the QUALITY RULE and the findings in this brief",
+      risk: "normal",
       own: unique([...own, ...LOCKFILES]),
       decisions: QUALITY_DECISIONS,
       brief: `Fix every finding below in ${workspace}. An edit needed outside the ownership to close one is needs_decision.
@@ -500,15 +519,22 @@ const SEVERITY = `SEVERITY. Every issue is one of:
 - nit: an improvement that breaks none of those. Nits are reported to the user and never bounce the task.
 When unsure whether a rule is broken, quote the rule. No rule to quote means nit.`;
 
+/** A role agent: its prompt starts with the shared crew rules, when inlined. */
+const ask = (prompt, opts) => agent(`${PREFIX}${prompt}`, opts);
+
 function taskBlock(task) {
   const criteria = task.ac.map((text, i) => `- AC${i + 1}: ${text}`).join("\n");
   const decided = task.decisions?.length
     ? `\n\nDECIDED BY THE USER (settled; overrides the brief and plan where they differ):\n${task.decisions.map((d) => `- ${d}`).join("\n")}`
     : "";
-  return `TASK ${task.id}
+  const pack = task.context
+    ? `\nCONTEXT PACK: ${task.context}
+Read it before anything else. The lead gathered it for this task: the files and excerpts it touches, every consumer of them, the conventions to copy, and the plan text. Explore beyond it only to verify a claim or to cover what it leaves out, and report anything it got wrong under deviations.\n`
+    : "";
+  return `TASK ${task.id} (risk: ${task.risk ?? "normal"})
 Plan sections: ${task.plan}
 Brief: ${task.brief}
-
+${pack}
 OWNERSHIP (repo-relative globs; the only files that may change):
 ${task.own.map((glob) => `- ${glob}`).join("\n")}
 
@@ -525,7 +551,7 @@ function checklist(items) {
     .join("\n");
 }
 
-function plannerPrompt(stream, task, previous) {
+function plannerPrompt(stream, task, previous, checker) {
   const bounced = previous
     ? `\n\nYOUR LAST PLAN WAS BOUNCED. Previous plan:\n${JSON.stringify(previous.plan, null, 2)}\n\nFix every box:\n${checklist(previous.items)}`
     : "";
@@ -533,11 +559,15 @@ function plannerPrompt(stream, task, previous) {
 
 ${ASSIGNMENT}
 
-Read first, in order: ${RULES}, then the named sections of ${PLAN}, then the code you would change and one neighboring file to copy conventions from.
+FIRST, before reading anything, run exactly this command and return its exit code and everything it printed as snapshot. It records the tree outside the repo, so your later edits can be checked; it changes nothing in the repo:
+${checker.snapshot}
+
+Then read, in order: ${RULES_REF}, the context pack, and the named sections of ${PLAN} the pack does not quote. Read further code only to confirm what the pack says or to fill what it leaves out.
 
 ${taskBlock(task)}
 
 Return:
+- snapshot: the snapshot command's exit code and output.
 - files: every file you will create, edit or delete, repo-relative and inside the ownership.
 - steps: in order, each naming the exact symbols and contracts, with covers listing the AC ids it meets. Every AC id appears at least once.
 - tests: each test you will write and the failure path it proves.
@@ -558,7 +588,7 @@ Verify each on the new plan and list again only those still open. A new blocker 
 
 ${ASSIGNMENT}
 
-Read ${RULES}, the named sections of ${PLAN}, and the code the plan touches.
+Read ${RULES_REF}, the named sections of ${PLAN}, and the code the plan touches.
 
 ${taskBlock(task)}
 
@@ -582,18 +612,34 @@ ${READ_ONLY}`;
 }
 
 function buildPrompt(stream, task, context) {
-  const { plan, planNits, feedback, checker, attempt } = context;
+  const { plan, planNits, feedback, checker, attempt, previous } = context;
   const notes = planNits.length
     ? `\n\nPLAN REVIEW NOTES (nits; apply where they cost nothing):\n${planNits.map((n) => `- ${n.file}: ${n.problem}`).join("\n")}`
     : "";
+  const resume = previous
+    ? `\n\nYOU ARE RESUMING YOUR OWN WORK. Your previous attempt reported:
+${JSON.stringify(
+  {
+    files_changed: previous.files_changed,
+    deviations: previous.deviations,
+    handoffs: previous.handoffs,
+    verification: previous.verification,
+  },
+  null,
+  2,
+)}
+Start from what is on disk. This prints every change the task has made since it started:
+${checker.diff}
+Fix the boxes below on top of that work. Re-explore only what a box requires.`
+    : "";
   const bounced = feedback.length
-    ? `\n\nSENT BACK. Every box must be closed before you report. Return one feedback_results entry per id: fixed with evidence, disputed with evidence, or not_done with the reason.\n${checklist(feedback)}`
+    ? `${resume}\n\nSENT BACK. Every box must be closed before you report. Return one feedback_results entry per id: fixed with evidence, disputed with evidence, or not_done with the reason.\n${checklist(feedback)}`
     : "";
   return `You are the WORKER for task ${task.id} (stream ${stream.key}, supervised by ${stream.name}), in the BUILD step. Attempt ${attempt}.
 
 ${ASSIGNMENT}
 
-Read first, in order: ${RULES}, then the named sections of ${PLAN}.
+Read first, in order: ${RULES_REF}, then the context pack. The approved plan below already holds the design; open ${PLAN} only for a section the pack does not quote.
 
 ${taskBlock(task)}
 
@@ -637,7 +683,7 @@ function supervisorPrompt(stream, task, context) {
 
 ${ASSIGNMENT}
 
-Read ${RULES}, the named sections of ${PLAN}, and every binding doc the rules file lists.
+Read ${RULES_REF}, the named sections of ${PLAN}, and every binding doc the rules file lists.
 
 ${taskBlock(task)}
 
@@ -683,7 +729,7 @@ function managerTaskPrompt(stream, task, context) {
 
 ${ASSIGNMENT}
 
-Read ${RULES} and the named sections of ${PLAN}.
+Read ${RULES_REF} and the named sections of ${PLAN}.
 
 ${taskBlock(task)}
 
@@ -725,7 +771,7 @@ ${ASSIGNMENT}
 
 Tasks and outcomes: ${JSON.stringify(summary, null, 2)}${decided}
 
-Read ${RULES} and ${PLAN}. Audit the stream as a whole against the plan sections its tasks cover (${stream.tasks.map((t) => t.plan).join("; ")}): a contract one task defined and another used differently, plan items no task built, one concept defined twice, handoffs this stream should have picked up. A handoff that a later stream owns is a note, not a gap.
+Read ${RULES_REF} and ${PLAN}. Audit the stream as a whole against the plan sections its tasks cover (${stream.tasks.map((t) => t.plan).join("; ")}): a contract one task defined and another used differently, plan items no task built, one concept defined twice, handoffs this stream should have picked up. A handoff that a later stream owns is a note, not a gap.
 
 ${scope}
 
@@ -736,16 +782,23 @@ ${STOP_AND_ASK}
 ${READ_ONLY}`;
 }
 
-function gatePrompt(label, baseline) {
-  const verdict = baseline
-    ? `Baseline (failures recorded before any work): ${JSON.stringify(baseline)}. Classify each failure as new or pre-existing; pass=true only with no new failures.`
-    : "This is the BASELINE before any work: every failure goes in pre_existing_failures, new_failures stays empty, pass=true.";
-  return `You are the MANAGER running the ${label} gate from the repo root ${REPO}. ${ASSIGNMENT}
-
-Run each command in order and capture failures:
+function gateRunPrompt(label) {
+  return `Run each of these commands in order from the repo root ${REPO} (${label} gate), and nothing else:
 ${GATE.map((command) => `- ${command}`).join("\n")}
 
-Count the workspaces that ran against those that exist. ${verdict} Report each failure as "<workspace> :: <command> :: <first decisive error line>".
+Return every failure as one line, "<workspace> :: <command> :: <first decisive error line>", and in tasks_ran how many workspaces each command ran against those that exist. Do not fix, edit or retry anything.
+
+${READ_ONLY}`;
+}
+
+function gateClassifyPrompt(label, baseline, run) {
+  return `You are the MANAGER judging the ${label} gate. ${ASSIGNMENT}
+
+Failures recorded before any work (the baseline): ${JSON.stringify(baseline)}
+Failures now: ${JSON.stringify(run.failures)}
+Workspaces that ran: ${run.tasks_ran}
+
+Classify each failure now as new or pre-existing. A failure is pre-existing only when the baseline has the same failure in the same workspace, even if its line number moved; re-run a command yourself when the evidence is unclear. pass=true only with no new failures, and only when every workspace ran.
 
 ${READ_ONLY}`;
 }
@@ -755,19 +808,26 @@ ${READ_ONLY}`;
 // ---------------------------------------------------------------------------
 
 /** The plan step: returns an approved plan, or the status that halts the task. */
-async function approvePlan(stream, task, state) {
+const snapshotTaken = (snap) =>
+  Boolean(snap) && snap.exit_code === 0 && /"snapshot"/.test(snap.output ?? "");
+
+async function approvePlan(stream, task, state, checker) {
   let previous = null;
   // What the supervisor last bounced, which is all a re-review may re-open.
   let reviewed = null;
   const planFrom = async (attempt) => {
     if (attempt > MAX_PLAN_ATTEMPTS) return { status: "failed-plan" };
-    const plan = await agent(plannerPrompt(stream, task, previous), {
+    const plan = await ask(plannerPrompt(stream, task, previous, checker), {
       label: `plan:${task.id} a${attempt}`,
       phase: stream.phase,
       schema: PLAN_SCHEMA,
       model: WORKER_MODEL,
     });
     if (!plan) return { status: "worker-died" };
+    if (!snapshotTaken(plan.snapshot)) {
+      log(`${task.id}: crew-check snapshot failed: ${plan.snapshot?.output ?? "not run"}`);
+      return { status: "check-error" };
+    }
     state.plan = plan;
     if (plan.needs_decision.length)
       return { status: "needs-decision", questions: plan.needs_decision };
@@ -785,7 +845,7 @@ async function approvePlan(stream, task, state) {
     let byReviewer = false;
     if (!blockers.length) {
       byReviewer = true;
-      const review = await agent(planReviewPrompt(stream, task, plan, reviewed), {
+      const review = await ask(planReviewPrompt(stream, task, plan, reviewed), {
         label: `${stream.name}:plan:${task.id} a${attempt}`,
         phase: stream.phase,
         schema: PLAN_REVIEW_SCHEMA,
@@ -838,16 +898,12 @@ async function runTask(stream, task, ignore, initialIssues = []) {
   let feedback = remember(initialIssues, "manager stream audit");
   state.unresolved = feedback;
 
-  // One snapshot per task, so a fault from attempt 1 still counts in attempt 3.
+  // One snapshot per task, taken by the first planner; an existing one is kept,
+  // so a fault from attempt 1 still counts in attempt 3.
   const checker = checkerFor(task.id, task.own, ignore);
-  const snapshot = await runSnapshot(checker);
-  if (!snapshot || snapshot.exit_code !== 0) {
-    log(`${task.id}: crew-check snapshot failed: ${snapshot ? snapshot.output : "no result"}`);
-    return finish("check-error");
-  }
 
   // The stream-fix task's gaps are in its brief, so its planner sees them too.
-  const planned = await approvePlan(stream, task, state);
+  const planned = await approvePlan(stream, task, state, checker);
   if (planned.status !== "approved") return finish(planned.status, planned.questions);
   const { plan, planNits, carried = [] } = planned;
   feedback = [...feedback, ...remember(carried, `${stream.name} plan review`)];
@@ -859,8 +915,15 @@ async function runTask(stream, task, ignore, initialIssues = []) {
     if (round > MAX_MANAGER_ROUNDS) return finish("failed-manager");
     if (attempt > MAX_SUPERVISOR_ATTEMPTS) return finish("failed-supervisor");
     const step = `r${round}a${attempt}`;
-    const report = await agent(
-      buildPrompt(stream, task, { plan, planNits, feedback, checker, attempt: step }),
+    const report = await ask(
+      buildPrompt(stream, task, {
+        plan,
+        planNits,
+        feedback,
+        checker,
+        attempt: step,
+        previous: state.report,
+      }),
       {
         label: `worker:${task.id} ${step}`,
         phase: stream.phase,
@@ -908,7 +971,7 @@ async function runTask(stream, task, ignore, initialIssues = []) {
       prior,
       isFirst: !supervised,
     };
-    const review = await agent(supervisorPrompt(stream, task, context), {
+    const review = await ask(supervisorPrompt(stream, task, context), {
       label: `${stream.name}:${task.id} ${step}`,
       phase: stream.phase,
       schema: REVIEW_SCHEMA,
@@ -929,7 +992,10 @@ async function runTask(stream, task, ignore, initialIssues = []) {
     }
     const passed = { report, review, check: context.check };
 
-    const audit = await agent(
+    // Risk-based audit: a normal-risk task is done once its supervisor passes it;
+    // the manager still audits the whole stream when it ends.
+    if (task.risk !== "high") return finish("passed");
+    const audit = await ask(
       managerTaskPrompt(stream, task, { plan, ...passed, prior, isFirst: round === 1 }),
       {
         label: `manager:${task.id} r${round}`,
@@ -970,7 +1036,7 @@ async function runStream(stream, ignore) {
   if (!(await everyTaskPassed(0))) return { key: stream.key, results, audit: null };
 
   const auditStream = async (prior, suffix) => {
-    const audit = await agent(streamAuditPrompt(stream, results, prior), {
+    const audit = await ask(streamAuditPrompt(stream, results, prior), {
       label: `manager:stream-${stream.key}${suffix}`,
       phase: "Manager",
       schema: STREAM_AUDIT_SCHEMA,
@@ -994,6 +1060,7 @@ async function runStream(stream, ignore) {
     own: unique(stream.tasks.flatMap((t) => t.own)),
     ac: gaps.map((gap) => `${gap.problem} (${gap.file}). Fix: ${gap.required_fix}`),
     decisions: stream.decisions ?? [],
+    risk: "high",
     brief:
       "Close the stream-level gaps the manager found, one AC each. Touch only what those gaps require.",
   };
@@ -1012,13 +1079,31 @@ async function runStream(stream, ignore) {
   };
 }
 
-const gate = (label, baseline) =>
-  agent(gatePrompt(label, baseline), {
-    label: `manager:gate-${label}`,
+/**
+ * A gate: the checker model runs the commands; the manager is called only when
+ * there are failures the baseline does not already list word for word.
+ */
+const gate = async (label, baseline) => {
+  const run = await agent(gateRunPrompt(label), {
+    label: `gate:${label}`,
     phase: baseline ? "Manager" : "Baseline",
+    schema: GATE_RUN_SCHEMA,
+    effort: "low",
+    model: CHECKER_MODEL,
+  });
+  if (!run) return null;
+  if (baseline === null)
+    return { pass: true, new_failures: [], pre_existing_failures: run.failures, tasks_ran: run.tasks_ran };
+  if (run.failures.every((failure) => baseline.includes(failure)))
+    return { pass: true, new_failures: [], pre_existing_failures: run.failures, tasks_ran: run.tasks_ran };
+  return ask(gateClassifyPrompt(label, baseline, run), {
+    label: `manager:gate-${label}`,
+    phase: "Manager",
     schema: GATE_SCHEMA,
+    effort: "medium",
     model: MANAGER_MODEL,
   });
+};
 
 // A dry run returns what the crew would do, after every check above and before
 // any agent: scripts/validate-args.mjs uses it, and so can a launch to preview.
@@ -1033,12 +1118,25 @@ if (args.dryRun === true) {
         name: STREAMS.get(key).name,
         tasks: STREAMS.get(key).tasks.map((task) => ({
           id: task.id,
+          risk: task.risk,
+          context: task.context,
           own: task.own,
           acceptance_criteria: task.ac.length,
         })),
       })),
     })),
     tasks: taskIds.size,
+    // First-pass agents when nothing bounces: plan (with snapshot), plan review,
+    // build, check, supervisor, plus the manager audit on high-risk tasks; per
+    // wave a snapshot, a gate run and an ownership check; per stream an audit.
+    agents_if_nothing_bounces:
+      1 +
+      STREAM_LIST.reduce(
+        (sum, stream) => sum + 1 + stream.tasks.reduce((n, t) => n + (t.risk === "high" ? 6 : 5), 0),
+        0,
+      ) +
+      waves.length * 3,
+    rules_inlined: Boolean(RULES_TEXT),
     models: {
       worker: WORKER_MODEL,
       supervisor: SUPERVISOR_MODEL,

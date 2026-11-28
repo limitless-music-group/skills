@@ -1,0 +1,49 @@
+name: New skill or improvement
+description: Propose a new skill, or a change to an existing one.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Agreeing on scope here first saves rework. Read [CONTRIBUTING.md](https://github.com/limitless-music-group/skills/blob/main/CONTRIBUTING.md) for the bar a skill must meet.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - New skill
+        - Improvement to effectful
+        - Improvement to build-crew
+        - New or better evals
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The recurring task
+      description: What engineering work this would help agents do, and how often it comes up.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What the agent should do
+      description: The steps, checks or outcome you have in mind. Examples of a good and a bad result help.
+    validations:
+      required: true
+  - type: textarea
+    id: triggers
+    attributes:
+      label: When it should trigger
+      description: The phrases or situations that should load the skill.
+  - type: textarea
+    id: verification
+    attributes:
+      label: How we'd know it works
+      description: The evals or checks that would prove the behavior.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to open the pull request for this myself.

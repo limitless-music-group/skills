@@ -8,9 +8,9 @@ Thanks for helping improve these skills. A skill is a set of instructions an age
 - **Improvements to existing skills**: sharper steps, missing edge cases, better examples, stronger checks.
 - **Fixes**: wrong API names, broken links, scripts that fail, stale advice.
 - **Evals** that prove a skill behaves the way it claims.
-- **Bug reports**: open an issue with the prompt you used, what the agent did, and what you expected.
+- **Bug reports**: open a [bug report](https://github.com/limitless-music-group/skills/issues/new?template=bug_report.yml) with the prompt you used, what the agent did, and what you expected.
 
-For a new skill or a large rewrite, open an issue first, so we can agree on scope before you put in the work. Small fixes can go straight to a pull request.
+For a new skill or a large rewrite, open a [skill request](https://github.com/limitless-music-group/skills/issues/new?template=skill_request.yml) first, so we can agree on scope before you put in the work. Small fixes can go straight to a pull request; the pull request template walks you through the checklist below.
 
 ## Getting set up
 
@@ -33,6 +33,11 @@ skills/
     assets/           # templates and files the skill copies or runs
     scripts/          # helper scripts the skill runs
     evals/            # test cases: prompt, input files, graders
+    .claude-plugin/   # plugin.json, so the skill also installs as a Claude Code plugin
+    hooks/            # optional: hooks the plugin registers (hooks.json)
+.claude-plugin/
+  marketplace.json    # the Claude Code marketplace listing every plugin
+bin/install.mjs       # the one-command installer (`npx github:limitless-music-group/skills`)
 skills.sh.json        # how skills are grouped in the skills.sh catalog
 ```
 
@@ -40,7 +45,7 @@ Only `SKILL.md` is required. Add the other folders when the skill needs them.
 
 ## Ground rules
 
-1. **No private or company information.** Never include internal repository paths, package names, product or customer names, credentials, or stories from a private codebase. Use neutral examples, such as `packages/billing` or a "notification preferences" feature.
+1. **No private or company information.** Never include internal repository paths, package names, product or customer names, credentials, or stories from a private codebase. Use a clearly fictional domain for examples and eval fixtures, such as a library app with `packages/catalog` and a "book holds" feature.
 2. **Framework-agnostic by default.** Have the agent find the toolchain in the target repo (its lockfile, scripts and CI config) instead of hard-coding a package manager, test runner or linter. A skill built around one technology says so at the top, the way `effectful` does with its Effect v4 warning.
 3. **Verify every claim.** Check API names, flags and versions against the installed type declarations or the official docs, never memory. When a name can vary by version, tell the agent to confirm it in the installed package.
 4. **Pin what you depend on.** Name exact versions, at least two weeks old. Never fetch a tool at `@latest` from inside a script.
@@ -79,10 +84,13 @@ A grader checks something a reviewer can verify in the transcript or the output 
 Run a skill's evals with Claude Code:
 
 ```bash
-claude plugin eval skills/<skill-name> --scaffold --no-publish
+claude plugin eval skills/<skill-name> --scaffold --allow-tools Bash Write Edit --no-publish --output-dir /tmp/eval-results
 ```
 
-`--scaffold` runs each case's `place-files.sh`, so use it only on cases you've read. Add `--case <name>` to run one case, and `--runs 1` for a quick pass. Results land in `evals/results/`, which git ignores.
+- `--scaffold` runs each case's `place-files.sh`, so use it only on cases you've read.
+- `--allow-tools` grants the tools a case's `allowed_tools` lists. Without it, `Bash`, `Write` and `Edit` stay blocked, and any case that writes files fails.
+- `--output-dir` keeps results outside the skill folder, so they're never loaded as part of the plugin.
+- Add `--case <name>` to run one case, `--runs 1` for a quick pass, and `--ablation none` to skip the run without the skill.
 
 A change that alters a skill's behavior updates or adds evals to match.
 
@@ -92,12 +100,15 @@ A change that alters a skill's behavior updates or adds evals to match.
 - [ ] Every relative link resolves.
 - [ ] Scripts run, and their failure paths were tested.
 - [ ] Evals updated for any change in behavior, and they pass.
-- [ ] A new skill is listed under a grouping in `skills.sh.json` and in the README's skill table.
+- [ ] A new skill is listed under a grouping in `skills.sh.json`, in `.claude-plugin/marketplace.json`, in `ALL` in `bin/install.mjs`, and in the README.
+- [ ] `claude plugin validate skills/<skill-name> --strict` and `claude plugin validate .` pass.
 - [ ] The pull request description says what changed, why, and how you verified it.
 
-## Security
+## Code of conduct and security
 
-Please don't report a security problem in a public issue. Use GitHub's private vulnerability reporting on this repository (the **Security** tab, then **Report a vulnerability**).
+Everyone taking part in this project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Please don't report a security problem in a public issue. [SECURITY.md](SECURITY.md) explains how to report one privately, and what counts as a security issue for a skill.
 
 ## License
 

@@ -18,7 +18,7 @@ A wave is a set of streams that run in parallel.
 Order that worked:
 
 1. **Foundation, alone.** Finish half-done restructures, add additive schema, define shared contracts (types, services, closed sets), install dependencies (the lockfile has exactly one owner), write the ADR.
-2. **Parallel primitives.** Disjoint directories inside the same package are fine (`src/billing/**` and `src/invoices/**`).
+2. **Parallel primitives.** Disjoint directories inside the same package are fine (`src/loans/**` and `src/fines/**`).
 3. **Integration, alone.** Wire primitives into apps and APIs, migrate data owners, run removal and cleanup. This is serial by nature.
 
 ## Tasks
@@ -32,11 +32,13 @@ Tasks go straight into `args.streams[].tasks[]`.
 | `own`       | An array of repo-relative globs, the only files the worker may edit. Everything else is a handoff.                                                                |
 | `brief`     | The context: the services, contracts, names, TTLs and columns, where facts live, what is out of scope, and any qualifier on the ownership.                        |
 | `ac`        | An array of acceptance criteria, numbered `AC1`, `AC2` and so on by position. The task cannot pass until the supervisor and the manager each grade every one met. |
-| `decisions` | Optional. The user's answers to this task's `needs_decision` questions. A stream takes the same field for answers to its stream audit.                            |
+| `risk`      | `high` for security, data, migrations and shared contracts: the manager audits it after the supervisor. `normal` passes on its supervisor's review.                |
+| `context`   | The absolute path of the task's context pack ([`../assets/context-pack-template.md`](../assets/context-pack-template.md)), read by every agent on the task first.    |
+| `decisions` | The answers from intake that bear on this task, and later the user's answers to its `needs_decision` questions. A stream takes the same field for its stream audit. |
 
 ### Ownership globs
 
-- Use one array entry per glob: `["packages/billing/src/invoices/**", "packages/billing/test/invoices/**"]`.
+- Use one array entry per glob: `["packages/lending/src/loans/**", "packages/lending/test/loans/**"]`.
 - A directory needs `/**`. Braces work (`{server,api}.ts`), and `[slug]` is a literal folder name.
 - Keep prose out of it. "Only the environment vocabulary in this directory" belongs in `brief`, and in an AC if it must be enforced.
 - Parallel streams ignore each other's globs in the per-task check, so the script rejects an overlap at launch. It compares the fixed part before the first wildcard: prefer `dir/{a,b}.ts` to `dir/*.ts` beside another stream's subdirectory.
@@ -86,22 +88,23 @@ Workers and reviewers return `needs_decision` when the plan contradicts the code
 - A task that moves or renames files also owns every comment, JSDoc and README line that cites the old paths. "Import specifiers only" ownership left the move's own stale comments unfixable, and that task failed every review.
 - Each wave leaves the repo green. Register a route, export or wiring point only in the same wave as, or after, the code it points at. Otherwise the gate between waves fails on a half-built feature.
 
-## Example: notification preferences
+## Example: book holds
 
-A plan with a table, a service, an API, a client and a settings screen. This is the cut in [`../assets/args.example.json`](../assets/args.example.json): 6 tasks, 4 streams, 3 waves.
+A library app plan with a table, a service, an API, a client and a page. This is the cut in [`../assets/args.example.json`](../assets/args.example.json): 6 tasks, 4 streams, 3 waves.
 
 - **Wave 1, A (foundation), alone:**
-  - A1: the table and its generated migration, never applied.
-  - A2: the service contract and the closed topic set. This task owns the lockfile, so it makes any dependency install.
+  - A1 (`high`): the `book_holds` table and its generated migration, never applied.
+  - A2 (`high`): the `HoldQueue` contract and the closed status set. This task owns the lockfile, so it makes any dependency install.
 - **Wave 2, in parallel** (disjoint packages):
-  - **B (service):** B1, the database-backed and in-memory implementations of A2's contract.
-  - **C (client):** C1, the typed client and its DTO, built against the contract only.
+  - **B (service):** B1 (`normal`), the database-backed and in-memory implementations of A2's contract.
+  - **C (client):** C1 (`normal`), the typed client and its DTO, built against the contract only.
 - **Wave 3, D (integration), serial:**
-  - D1: the API routes, registered in the same task that writes them so the gate stays green.
-  - D2: the settings section, using C1's client.
+  - D1 (`high`): the API routes, registered in the same task that writes them so the gate stays green.
+  - D2 (`normal`): the My holds page, using C1's client.
 
 Why this order:
 
 - Contracts are in wave 1, so B and C never edit the same file.
 - The route registration waits for the routes, so no wave's gate fails on a half-built feature.
-- Every task carries the plan's security rule as an AC with a test where it applies ("another member's preferences are rejected").
+- The tasks that touch data, the shared contract and the security rule are `high` risk, so the manager audits them.
+- The plan's security rule is an AC with a test ("cancelling another patron's hold is rejected").
