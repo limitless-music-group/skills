@@ -1,0 +1,1 @@
+{ "name": "sweep-fixture", "private": true, "workspaces": ["packages/*"] }

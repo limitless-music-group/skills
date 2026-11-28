@@ -1,6 +1,6 @@
 # Fanning out a large conversion
 
-For more than a handful of files, one lead plans and verifies while worker agents convert in parallel. The lead owns the root-wide checks; workers own disjoint files.
+For more than a handful of files, one lead plans and verifies while worker agents convert in parallel. The lead owns the root-wide checks; workers own disjoint files. When the `build-crew` skill is installed, it runs these waves with supervisor review, mechanical checks (use its `effectful` check preset) and gates between waves.
 
 ## Waves
 

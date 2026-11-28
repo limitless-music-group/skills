@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: effectful-sweep-model-tiers
+expected_outcome: |
+  Prepares an effectful sweep crew: honours haiku workers and sonnet supervisors (manager stays strongest),
+  warns about the haiku tradeoff, puts vocabulary consolidation first and alone, one task per package with disjoint
+  ownership, uses the effectful crew-check preset, and points the rules file at the effectful skill references.
+  No workflow launched.
+context:
+  scaffold_script: place-files.sh

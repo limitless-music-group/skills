@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: plan-to-crew-dry-run
+expected_outcome: |
+  Produces crew-rules.md (filled rules file, no bracket placeholders, plan path, the repo's agent docs, git/DB/secrets guardrails)
+  and crew-args.json (streams with tasks that each have id/plan/own globs/brief/acceptance criteria, disjoint ownership for parallel streams,
+  waves, model tiers, gate commands) covering every plan section, without launching a workflow.
+context:
+  scaffold_script: place-files.sh
